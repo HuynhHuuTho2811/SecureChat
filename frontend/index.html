@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>💬 SecureChat</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="chat-body">
+  <div class="chat-container">
+    <!-- Sidebar -->
+    <div class="sidebar">
+      <div class="profile-box">
+        <!-- ✅ Ảnh đại diện -->
+        <img id="myAvatar"
+             class="user-avatar"
+             src="https://cdn-icons-png.flaticon.com/512/847/847969.png"
+             alt="Avatar của tôi"
+             onclick="openProfileModal(user.username)">
+
+        <!-- ✅ Nút đăng xuất -->
+        <button id="logoutBtn" onclick="logout()"> Đăng xuất</button>
+
+        <!-- ✅ Ẩn hoàn toàn phần Backup -->
+        <div class="backup-box" style="display:none;"></div>
+      </div>
+
+      <!-- 🟢 Người dùng online -->
+      <div class="online-section">
+        <h3>🟢 Đang online</h3>
+        <div id="userListContainer" class="user-list"></div>
+      </div>
+    </div>
+
+    <!-- Chat Area -->
+    <div class="chat-area">
+      <div class="chat-header">
+        <h2>💬 SecureChat</h2>
+        <div id="receiverStatus" class="receiver-status">Chưa chọn người nhận</div>
+      </div>
+
+      <!-- 💬 Khu vực hiển thị tin nhắn -->
+      <div id="messages" class="message-box"></div>
+
+      <!-- ✏️ Ô nhập tin nhắn -->
+      <div class="input-box">
+        <input id="receiver" placeholder="Nhập tên người nhận..." oninput="updateReceiverStatus()" />
+        <input id="msg" placeholder="Nhập tin nhắn..." />
+        <button id="sendBtn" onclick="sendMessage()">Gửi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================= -->
+  <!-- 📜 SCRIPT -->
+  <!-- ============================= -->
+  <script src="script.js"></script>
+
+  <script>
+    // =============================
+    // 🔐 Kiểm tra đăng nhập
+    // =============================
+    const user = JSON.parse(sessionStorage.getItem("user"));
+    if (!user) {
+      window.location.href = "login.html";
+    } else {
+      document.title = `SecureChat - ${user.username}`;
+    }
+
+    // =============================
+    // 🖼️ Tải avatar người dùng hiện tại
+    // =============================
+    fetch(`http://localhost:8080/api/users/${user.username}/profile`)
+      .then(res => res.json())
+      .then(profile => {
+        const avatarImg = document.getElementById("myAvatar");
+        const avatarUrl = profile.avatarUrl || "https://cdn-icons-png.flaticon.com/512/847/847969.png";
+        avatarImg.src = avatarUrl;
+
+        // ✅ Lưu avatar để script.js dùng cho tin nhắn
+        user.avatarUrl = avatarUrl;
+        sessionStorage.setItem("user", JSON.stringify(user));
+      })
+      .catch(err => console.warn("⚠️ Không thể tải avatar:", err));
+
+    // =============================
+    // 🚀 Khởi động khi load
+    // =============================
+    window.onload = () => {
+      startChat(user.username);
+      loadOnlineUsers();
+    };
+
+    let currentOnlineUsers = [];
+
+    // =============================
+    // 🟢 Tải danh sách người dùng online
+    // =============================
+    async function loadOnlineUsers() {
+      try {
+        const res = await fetch(`http://localhost:8080/api/users/online?exclude=${user.username}`);
+        if (!res.ok) throw new Error(`Server trả lỗi ${res.status}`);
+        const data = await res.json();
+
+        const listDiv = document.getElementById("userListContainer");
+        listDiv.innerHTML = "";
+
+        if (data.length === 0) {
+          listDiv.innerHTML = "<i>Không có ai online</i>";
+          return;
+        }
+
+        currentOnlineUsers = data.map(u => u.username);
+
+        data.forEach(u => {
+          const div = document.createElement("div");
+          div.className = "user-item";
+
+          const avatar = u.avatarUrl || `https://api.dicebear.com/8.x/avataaars/svg?seed=${u.username}`;
+          const phone = u.phone ? `📱 ${u.phone}` : "";
+          const bio = u.bio ? `📝 ${u.bio}` : "";
+
+          div.innerHTML = `
+            <img src="${avatar}" class="user-avatar" onclick="openProfileModal('${u.username}')">
+            <div class="user-text">
+              <b>${u.username}</b>
+              <small>${phone}</small>
+              <small>${bio}</small>
+            </div>
+          `;
+
+          div.onclick = () => {
+            document.getElementById("receiver").value = u.username;
+            updateReceiverStatus();
+            openChatWith(u.username);
+          };
+
+          listDiv.appendChild(div);
+        });
+      } catch (err) {
+        console.error("❌ Lỗi tải danh sách online:", err);
+      }
+    }
+
+    window.refreshOnlineListRealtime = function() {
+      loadOnlineUsers();
+    };
+
+    // =============================
+    // 🟠 Cập nhật trạng thái người nhận
+    // =============================
+    function updateReceiverStatus() {
+      const receiver = document.getElementById("receiver").value.trim();
+      const statusDiv = document.getElementById("receiverStatus");
+
+      if (!receiver) {
+        statusDiv.textContent = "Chưa chọn người nhận";
+        statusDiv.style.color = "#aaa";
+      } else if (currentOnlineUsers.includes(receiver)) {
+        statusDiv.textContent = `🟢 ${receiver} đang online`;
+        statusDiv.style.color = "#22c55e";
+      } else {
+        statusDiv.textContent = `🔴 ${receiver} offline`;
+        statusDiv.style.color = "#ef4444";
+      }
+    }
+
+    // =============================
+    // 🚪 Đăng xuất an toàn
+    // =============================
+    async function logout() {
+      try {
+        await fetch("http://localhost:8080/api/auth/logout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: user.username })
+        });
+      } catch (err) {
+        console.warn("⚠️ Không thể gửi request logout:", err);
+      }
+
+      try {
+        localStorage.removeItem(`keypair:${user.username}`);
+        Object.keys(localStorage).forEach(k => {
+          if (k.startsWith(`kc:${user.username}:`)) localStorage.removeItem(k);
+        });
+      } catch (err) {
+        console.error("❌ Lỗi khi xóa keypair/keychain:", err);
+      }
+
+      sessionStorage.removeItem("user");
+      window.location.href = "login.html";
+    }
+
+    // =============================
+    // 👤 Modal xem hồ sơ người dùng
+    // =============================
+    async function openProfileModal(username) {
+      const modal = document.getElementById("profileModal");
+      modal.classList.remove("hidden");
+      try {
+        const res = await fetch(`http://localhost:8080/api/users/${username}/profile`);
+        if (!res.ok) throw new Error("Không thể tải hồ sơ người dùng");
+        const u = await res.json();
+        document.getElementById("profileAvatar").src = u.avatarUrl || "https://cdn-icons-png.flaticon.com/512/847/847969.png";
+        document.getElementById("profileName").textContent = u.username;
+        document.getElementById("profileEmail").textContent = "📧 " + (u.email || "—");
+        document.getElementById("profilePhone").textContent = "📱 " + (u.phone || "—");
+        document.getElementById("profileBio").textContent = "📝 " + (u.bio || "—");
+      } catch (err) {
+        console.error("❌ Lỗi khi tải hồ sơ:", err);
+      }
+    }
+
+    function closeProfileModal() {
+      document.getElementById("profileModal").classList.add("hidden");
+    }
+  </script>
+
+  <!-- Modal Hồ sơ -->
+  <div id="profileModal" class="modal hidden">
+    <div class="modal-content">
+      <span class="close-btn" onclick="closeProfileModal()">&times;</span>
+      <div class="profile-info">
+        <img id="profileAvatar" class="profile-avatar" src="" alt="Avatar">
+        <h3 id="profileName"></h3>
+        <p id="profileEmail"></p>
+        <p id="profilePhone"></p>
+        <p id="profileBio"></p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
